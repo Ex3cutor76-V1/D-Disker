@@ -17,124 +17,124 @@ mensagem2="${AMARELO}Verificando se existe um LUKS...${RESET}\n"
 
 # Função para imprimir erros no stderr
 erro() {
-    printf "${VERMELHO}%s${RESET}\n" "$*" >&2
+printf "${VERMELHO}%s${RESET}\n" "$*" >&2
 }
 
 # Função de verificação de disco
 verificacao() {
-    if [[ -b "$argument1" ]]; then
-        printf "${VERDE}Disco encontrado!${RESET}\n"
-        return 0
-    fi
-    erro "Disco inválido ou não encontrado: ${argument1:-<vazio>}"
-    return 1
+if [[ -b "$argument1" ]]; then
+printf "${VERDE}Disco encontrado!${RESET}\n"
+return 0
+fi
+erro "Disco inválido ou não encontrado: ${argument1:-<vazio>}"
+return 1
 }
 
 # Retorna 0 se houver LUKS, 1 se não houver e 2 em caso de erro.
 verify_luks() {
-    local status
-    sudo cryptsetup isLuks "$argument1" 2>/dev/null
-    status=$?
-    case "$status" in
-        0)
-            printf "${VERDE}LUKS encontrado!${RESET}\n"
-            return 0
-            ;;
-        1)
-            printf "${AMARELO}Nenhum LUKS encontrado.${RESET}\n"
-            return 1
-            ;;
-        *)
-            erro "Não foi possível verificar se há LUKS em ${argument1}."
-            return 2
-            ;;
-    esac
+local status
+sudo cryptsetup isLuks "$argument1" 2>/dev/null
+status=$?
+case "$status" in
+0)
+printf "${VERDE}LUKS encontrado!${RESET}\n"
+return 0
+;;
+1)
+printf "${AMARELO}Nenhum LUKS encontrado.${RESET}\n"
+return 1
+;;
+*)
+erro "Não foi possível verificar se há LUKS em ${argument1}."
+return 2
+;;
+esac
 }
 
 # Desmonta todas as partições do disco e desativa swap, se houver.
 desmontar_disco() {
-    local linha caminho ponto falhou=0
-    while IFS= read -r linha; do
-        caminho=${linha%% *}
-        ponto=${linha#* }
-        # Remove espaços usados pelo lsblk para alinhar as colunas.
-        ponto="${ponto#"${ponto%%[![:space:]]*}"}"
-        ponto="${ponto%"${ponto##*[![:space:]]}"}"
-        [[ -n "$ponto" ]] || continue
+local linha caminho ponto falhou=0
+while IFS= read -r linha; do
+caminho=${linha%% *}
+ponto=${linha#* }
+# Remove espaços usados pelo lsblk para alinhar as colunas.
+ponto="${ponto#"${ponto%%[![:space:]]*}"}"
+ponto="${ponto%"${ponto##*[![:space:]]}"}"
+[[ -n "$ponto" ]] || continue
 
-        if [[ "$ponto" == "[SWAP]" ]]; then
-            printf "${AMARELO}Desativando swap em %s...${RESET}\n" "$caminho"
-            sudo swapoff "$caminho" || falhou=1
-        else
-            printf "${AMARELO}Desmontando %s...${RESET}\n" "$ponto"
-            sudo umount "$ponto" || falhou=1
-        fi
-    done < <(lsblk -n -o PATH,MOUNTPOINT "$argument1" | awk 'NF > 1')
+if [[ "$ponto" == "[SWAP]" ]]; then
+printf "${AMARELO}Desativando swap em %s...${RESET}\n" "$caminho"
+sudo swapoff "$caminho" || falhou=1
+else
+printf "${AMARELO}Desmontando %s...${RESET}\n" "$ponto"
+sudo umount "$ponto" || falhou=1
+fi
+done < <(lsblk -n -o PATH,MOUNTPOINT "$argument1" | awk 'NF > 1')
 
-    if [[ $falhou -ne 0 ]]; then
-        erro "Não foi possível desmontar todas as partições. Feche os arquivos em uso e tente novamente."
-        return 1
-    fi
+if [[ $falhou -ne 0 ]]; then
+erro "Não foi possível desmontar todas as partições. Feche os arquivos em uso e tente novamente."
+return 1
+fi
 
-    if lsblk -n -o MOUNTPOINT "$argument1" | grep -q '[^[:space:]]'; then
-        erro "O disco ainda possui partições montadas. Abortando para evitar corrupção."
-        return 1
-    fi
+if lsblk -n -o MOUNTPOINT "$argument1" | grep -q '[^[:space:]]'; then
+erro "O disco ainda possui partições montadas. Abortando para evitar corrupção."
+return 1
+fi
 
-    return 0
+return 0
 }
 
 # Fecha o mapper com algumas tentativas. O fechamento pode falhar
 # momentaneamente enquanto o udev/blkid ainda está inspecionando o dispositivo.
 fechar_mapper() {
-    local nome="$1" tentativa
-    for tentativa in 1 2 3 4 5; do
-        sudo cryptsetup close "$nome" 2>/dev/null
-        if [[ ! -e "/dev/mapper/$nome" ]]; then
-            return 0
-        fi
-        sleep 0.5
-    done
-    erro "Não foi possível fechar /dev/mapper/$nome. Feche manualmente: sudo cryptsetup close $nome"
-    return 1
+local nome="$1" tentativa
+for tentativa in 1 2 3 4 5; do
+sudo cryptsetup close "$nome" 2>/dev/null
+if [[ ! -e "/dev/mapper/$nome" ]]; then
+return 0
+fi
+sleep 0.5
+done
+erro "Não foi possível fechar /dev/mapper/$nome. Feche manualmente: sudo cryptsetup close $nome"
+return 1
 }
 
 # Abre o LUKS, cria um filesystem no mapper e fecha.
 # Usa $argument1 (disco) e $senha (senha já validada).
 formatar_volume_luks() {
-    local nome="$1"
-    local fs="$2"
-    local status=0
+local nome="$1"
+local fs="$2"
+local status=0
 
-    printf "${AMARELO}Abrindo /dev/mapper/%s...${RESET}\n" "$nome"
-    if ! printf '%s\n' "$senha" | sudo cryptsetup open --key-file - "$argument1" "$nome"; then
-        erro "Não foi possível abrir o LUKS para criar o filesystem."
-        return 1
-    fi
+printf "${AMARELO}Abrindo /dev/mapper/%s...${RESET}\n" "$nome"
+if ! printf '%s\n' "$senha" | sudo cryptsetup open --key-file - "$argument1" "$nome"; then
+erro "Não foi possível abrir o LUKS para criar o filesystem."
+return 1
+fi
 
-    printf "${AMARELO}Criando filesystem %s em /dev/mapper/%s...${RESET}\n" "$fs" "$nome"
-    case "$fs" in
-        ext4)
-            sudo mkfs.ext4 -F "/dev/mapper/$nome" || status=1
-            ;;
-        fat32)
-            sudo mkfs.fat -F 32 "/dev/mapper/$nome" || status=1
-            ;;
-        ntfs)
-            sudo mkfs.ntfs -f -F "/dev/mapper/$nome" || status=1
-            ;;
-        *)
-            erro "Filesystem inválido: $fs"
-            status=1
-            ;;
-    esac
-    sync
+printf "${AMARELO}Criando filesystem %s em /dev/mapper/%s...${RESET}\n" "$fs" "$nome"
+case "$fs" in
+ext4)
+sudo mkfs.ext4 -F "/dev/mapper/$nome" || status=1
+;;
+fat32)
+sudo mkfs.fat -F 32 "/dev/mapper/$nome" || status=1
+;;
+ntfs)
+sudo mkfs.ntfs -f -F "/dev/mapper/$nome" || status=1
+;;
+*)
+erro "Filesystem inválido: $fs"
+status=1
+;;
+esac
+sync
 
-    if ! fechar_mapper "$nome"; then
-        status=1
-    fi
+if ! fechar_mapper "$nome"; then
+status=1
+fi
 
-    return "$status"
+return "$status"
 }
 
 case "$FLAG" in
@@ -218,19 +218,79 @@ esac
 --clear|-c)
 printf "$mensagem1"
 verificacao || exit 1
+
+tipo_alvo=$(lsblk -dnro TYPE "$argument1" 2>/dev/null | head -n 1)
+if [[ "$tipo_alvo" == "part" ]]; then
+pkname_alvo=$(lsblk -nro PKNAME "$argument1" 2>/dev/null | head -n 1)
+if [[ -n "$pkname_alvo" ]]; then
+disco_alvo="/dev/$pkname_alvo"
+else
+disco_alvo="$argument1"
+fi
+printf "${AMARELO}Atenção: %s é uma PARTIÇÃO (disco físico: %s).${RESET}\n" "$argument1" "$disco_alvo"
+echo "O --clear vai apagar apenas essa partição, não o disco inteiro."
+else
+disco_alvo="$argument1"
+fi
+
+rota=$(lsblk -dnro ROTA "$disco_alvo" 2>/dev/null | head -n 1)
+case "$rota" in
+0) tipo_midia="SSD/não rotacional" ;;
+1) tipo_midia="HD/rotacional" ;;
+*) tipo_midia="desconhecido" ;;
+esac
+
 printf "${VERMELHO}AVISO URGENTE${RESET}\n"
 echo "Você tem certeza dessa decisão?"
-echo "Essa opção pode apagar o disco (Ou a partição) INTEIRO e todo o conteúdo será perdido."
+echo "Alvo: $argument1"
+echo "Tipo de mídia detectado: $tipo_midia"
+echo "Essa opção vai apagar o conteúdo do alvo selecionado e todo o conteúdo será perdido."
 echo "Caso tenha certeza use: s ou n"
-read -p " " resp
+read -r -p " " resp
 resp=${resp,,}
-if [[ "$resp" == "s" ]]; then
-printf "${AMARELO}Apagando tudo do disco selecionado...${RESET}\n"
-sudo dd if=/dev/zero of="$argument1" bs=4M status=progress conv=fsync
-sync
-else
-exit
+if [[ "$resp" != "s" ]]; then
+echo "Operação cancelada. Nada foi alterado."
+exit 0
 fi
+
+printf "${AMARELO}Desmontando %s...${RESET}\n" "$argument1"
+desmontar_disco || exit 1
+
+sucesso=1
+if [[ "$rota" == "0" ]] && command -v blkdiscard >/dev/null 2>&1; then
+printf "${AMARELO}SSD detectado: apagando com blkdiscard...${RESET}\n"
+if sudo blkdiscard -f "$argument1"; then
+sucesso=0
+else
+erro "blkdiscard falhou. Tentando fallback com dd (zeros)..."
+if sudo dd if=/dev/zero of="$argument1" bs=4M status=progress conv=fsync; then
+sucesso=0
+else
+sucesso=1
+fi
+fi
+else
+if [[ "$rota" == "0" ]]; then
+printf "${AMARELO}SSD detectado, mas blkdiscard não está disponível. Usando dd (zeros)...${RESET}\n"
+else
+printf "${AMARELO}Apagando tudo de %s com dd (zeros)...${RESET}\n" "$argument1"
+fi
+if sudo dd if=/dev/zero of="$argument1" bs=4M status=progress conv=fsync; then
+sucesso=0
+else
+sucesso=1
+fi
+fi
+
+sync
+sudo partprobe "$disco_alvo" 2>/dev/null || sudo blockdev --rereadpt "$disco_alvo" 2>/dev/null || true
+
+if [[ $sucesso -ne 0 ]]; then
+erro "Falha ao limpar $argument1. O disco pode não ter sido apagado completamente."
+exit 1
+fi
+
+printf "${VERDE}Limpeza concluída em %s.${RESET}\n" "$argument1"
 ;;
 
 # Opção de exibir informações do disco
